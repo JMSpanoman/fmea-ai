@@ -15,7 +15,7 @@ from auth.entitlements import (
     token_algorithm,
     provision_owner_admin,
 )
-from business_logic.owner_identity_migration import apply_owner_identity_migration
+from business_logic.owner_identity_migration import apply_owner_identity_migration, link_existing_owner_accounts
 import os
 from jose import jwt
 
@@ -57,10 +57,12 @@ def get_current_user(
     if is_auth0_token:
         migration = apply_owner_identity_migration(db, identity)
         if migration.status == "conflict":
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Owner account migration requires administrator resolution. Existing projects have not been moved.",
-            )
+            resolution = link_existing_owner_accounts(db, identity)
+            if resolution.status not in ("linked_existing", "already_linked"):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Owner account migration requires administrator resolution. Existing projects have not been moved.",
+                )
     existing_owner_grant = identity_has_permanent_unlimited(db, identity)
     trial_enabled = os.getenv("ENABLE_SELF_SERVICE_TRIALS", "false").lower() == "true"
     if is_auth0_token and trial_enabled and not existing_owner_grant and (not isinstance(identity_email, str) or not identity_email or not email_verified):

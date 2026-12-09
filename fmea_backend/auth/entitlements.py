@@ -12,7 +12,7 @@ from typing import Optional
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from models.account_entitlement import ENTITLEMENT_ADMIN, ENTITLEMENT_UNLIMITED, AccountEntitlement
+from models.account_entitlement import ENTITLEMENT_ADMIN, ENTITLEMENT_UNLIMITED, AccountEntitlement, IdentityMigration
 from models.user import PLAN_LITE, PLAN_PRO, User
 
 OWNER_VERIFIED_EMAIL = "john@fotonconsulting.com"
@@ -220,6 +220,23 @@ def user_has_permanent_unlimited(db: Session, user: User) -> bool:
         .first()
     )
     return row is not None
+
+
+def linked_owner_user_ids(db: Session, user_id: str) -> list[str]:
+    """The owner's own record plus the explicitly linked legacy record only."""
+    user = db.get(User, user_id)
+    if user is None or user.team_owner_id or not user_has_permanent_unlimited(db, user):
+        return [user_id]
+    legacy_ids = db.query(User.id).join(
+        IdentityMigration, IdentityMigration.user_id == User.id,
+    ).filter(
+        IdentityMigration.status == "linked_existing",
+        IdentityMigration.source_auth0_id == DEV_OWNER_AUTH0_ID,
+        IdentityMigration.target_issuer == trusted_issuer(),
+        IdentityMigration.target_subject == user.auth0_id,
+        User.auth0_id == DEV_OWNER_AUTH0_ID,
+    ).all()
+    return list(dict.fromkeys([user_id, *(row[0] for row in legacy_ids)]))
 
 
 def baseline_project_cap(user: User) -> Optional[int]:

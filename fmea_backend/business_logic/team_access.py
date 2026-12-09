@@ -24,6 +24,16 @@ def workspace_owner_id(db: Session, user_id: str) -> str:
     return (user.team_owner_id or user.id) if user else user_id
 
 
+def workspace_project_owner_ids(db: Session, user_id: str) -> list[str]:
+    owner_id = workspace_owner_id(db, user_id)
+    # Recovering private legacy work does not implicitly share it with teammates.
+    if owner_id != user_id:
+        return [owner_id]
+    from auth.entitlements import linked_owner_user_ids
+
+    return linked_owner_user_ids(db, user_id)
+
+
 def lock_owner(db: Session, owner_id: str) -> User:
     # The no-op UPDATE acquires a write lock on SQLite as well as PostgreSQL.
     # It serializes seat/project reservations until the caller commits.
