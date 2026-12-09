@@ -40,10 +40,12 @@ def get_generated_artifact_for_user(
     filename: str,
     artifact_type: str,
 ) -> Optional[GeneratedArtifact]:
+    from auth.entitlements import linked_owner_user_ids
+
     return (
         db.query(GeneratedArtifact)
         .filter(
-            GeneratedArtifact.user_id == user_id,
+            GeneratedArtifact.user_id.in_(linked_owner_user_ids(db, user_id)),
             GeneratedArtifact.filename == filename,
             GeneratedArtifact.artifact_type == artifact_type,
         )

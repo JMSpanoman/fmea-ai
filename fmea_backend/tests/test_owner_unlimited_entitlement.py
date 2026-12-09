@@ -312,3 +312,107 @@ def test_admin_grant_rejects_other_tokens_and_subjects(db, monkeypatch, override
     add_user(db, auth0_id=SUBJECT, email=OWNER_VERIFIED_EMAIL, plan="lite")
     authenticate_identity(db, monkeypatch, owner_identity())
     assert identity_has_admin(db, owner_identity(**overrides)) is False
+
+
+def test_existing_verified_owner_account_can_recover_both_project_sets(db, monkeypatch):
+    from crud.generated_artifact import create_generated_artifact, get_generated_artifact_for_user
+
+    legacy = add_user(db, id="legacy-owner", auth0_id=DEV_OWNER_AUTH0_ID,
+                      email=OWNER_VERIFIED_EMAIL, plan="pro")
+    current = add_user(db, id="current-owner", auth0_id=SUBJECT,
+                       email=OWNER_VERIFIED_EMAIL, plan="lite")
+    outsider = add_user(db, id="outsider", auth0_id="auth0|outsider",
+                        email=OWNER_VERIFIED_EMAIL, plan="pro")
+    old_project = projects.create_project(db, ProjectCreate(name="FMEA-1"), legacy.id)
+    new_project = projects.create_project(db, ProjectCreate(name="Current work"), current.id)
+    other_project = projects.create_project(db, ProjectCreate(name="Other work"), outsider.id)
+    db.add_all([Component(id="old-component", project_id=old_project.id, name="Battery"),
+                FMEARow(id="old-analysis", project_id=old_project.id, failure_mode="Depletion")])
+    db.commit()
+    artifact = create_generated_artifact(db, user_id=legacy.id, filename="existing-report.docx",
+                                         artifact_type="word_report", project_id=old_project.id)
+
+    authenticated = authenticate_identity(db, monkeypatch, owner_identity())
+    assert authenticated.id == current.id
+    assert authenticated.role == "admin"
+    assert authenticated.entitlement_decision.unlimited is True
+    assert {p.id for p in projects.get_projects_by_user(db, current.id)} == {old_project.id, new_project.id}
+    assert projects.get_project(db, old_project.id, current.id) is not None
+    assert projects.get_project(db, other_project.id, current.id) is None
+    assert projects.get_project(db, old_project.id, outsider.id) is None
+    assert get_generated_artifact_for_user(db, user_id=current.id, filename=artifact.filename,
+                                            artifact_type="word_report").id == artifact.id
+    assert get_generated_artifact_for_user(db, user_id=outsider.id, filename=artifact.filename,
+                                            artifact_type="word_report") is None
+    db.refresh(legacy)
+    db.refresh(current)
+    db.refresh(old_project)
+    assert legacy.auth0_id == DEV_OWNER_AUTH0_ID
+    assert current.auth0_id == SUBJECT
+    assert old_project.user_id == legacy.id
+    assert db.get(Component, "old-component").project_id == old_project.id
+    assert db.get(FMEARow, "old-analysis").project_id == old_project.id
+    assert db.query(User).count() == 3
+    generated = projects.create_project(db, ProjectCreate(name=""), current.id)
+    assert generated.user_id == current.id
+    assert generated.name == "FMEA-2"
+
+
+def test_existing_owner_link_is_idempotent_reversible_and_subject_bound(db, monkeypatch):
+    legacy = add_user(db, id="legacy-owner", auth0_id=DEV_OWNER_AUTH0_ID,
+                      email=OWNER_VERIFIED_EMAIL, plan="pro")
+    current = add_user(db, id="current-owner", auth0_id=SUBJECT,
+                       email=OWNER_VERIFIED_EMAIL, plan="pro")
+    old_project = projects.create_project(db, ProjectCreate(name="Legacy"), legacy.id)
+    new_project = projects.create_project(db, ProjectCreate(name="Current"), current.id)
+    old_project_id, new_project_id = old_project.id, new_project.id
+    authenticate_identity(db, monkeypatch, owner_identity())
+    authenticate_identity(db, monkeypatch, owner_identity())
+    assert db.query(IdentityMigration).filter_by(status="linked_existing").count() == 1
+    second = add_user(db, id="second-subject", auth0_id="auth0|second-owner",
+                      email=OWNER_VERIFIED_EMAIL, plan="pro")
+    with pytest.raises(HTTPException) as conflict:
+        authenticate_identity(db, monkeypatch, owner_identity(subject=second.auth0_id))
+    assert conflict.value.status_code == 409
+    assert projects.get_project(db, old_project.id, second.id) is None
+    db.expunge_all()
+    authenticated = authenticate_identity(db, monkeypatch, owner_identity(email="updated@example.com"))
+    assert authenticated.role == "admin"
+    assert projects.get_project(db, old_project_id, "current-owner") is not None
+    rolled = rollback_owner_identity_migration(db, "legacy-owner")
+    assert rolled.status == "rolled_back"
+    assert projects.get_project(db, old_project_id, "current-owner") is None
+    assert projects.get_project(db, new_project_id, "current-owner") is not None
+    assert db.get(Project, old_project_id).user_id == "legacy-owner"
+    with pytest.raises(HTTPException) as revoked:
+        authenticate_identity(db, monkeypatch, owner_identity())
+    assert revoked.value.status_code == 409
+
+
+def test_recovered_legacy_projects_are_not_shared_implicitly_with_team_members(db, monkeypatch):
+    legacy = add_user(db, id="legacy-owner", auth0_id=DEV_OWNER_AUTH0_ID,
+                      email=OWNER_VERIFIED_EMAIL, plan="pro")
+    current = add_user(db, id="current-owner", auth0_id=SUBJECT,
+                       email=OWNER_VERIFIED_EMAIL, plan="pro")
+    member = add_user(db, id="team-member", auth0_id="auth0|team-member",
+                      email="member@example.com", plan="lite", team_owner_id=current.id)
+    old_project = projects.create_project(db, ProjectCreate(name="Legacy private work"), legacy.id)
+    shared = projects.create_project(db, ProjectCreate(name="Team work"), current.id)
+    authenticate_identity(db, monkeypatch, owner_identity())
+    assert projects.get_project(db, old_project.id, current.id) is not None
+    assert projects.get_project(db, old_project.id, member.id) is None
+    assert projects.get_project(db, shared.id, member.id) is not None
+
+
+@pytest.mark.parametrize("overrides", [
+    {"email_verified": False}, {"algorithm": "HS256"},
+    {"issuer": "https://untrusted.example/"}, {"email": "other@example.com"},
+])
+def test_existing_owner_recovery_requires_the_verified_owner_identity(db, overrides):
+    from business_logic.owner_identity_migration import link_existing_owner_accounts
+
+    add_user(db, id="legacy-owner", auth0_id=DEV_OWNER_AUTH0_ID, email=OWNER_VERIFIED_EMAIL, plan="pro")
+    add_user(db, id="current-owner", auth0_id=SUBJECT, email=OWNER_VERIFIED_EMAIL, plan="lite")
+    assert link_existing_owner_accounts(db, owner_identity(**overrides)).status == "rejected"
+    assert db.query(IdentityMigration).count() == 0
+    assert db.query(AccountEntitlement).count() == 0

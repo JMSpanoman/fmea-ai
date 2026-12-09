@@ -3,7 +3,7 @@ from models.project import Project
 from schemas.project import ProjectCreate, ProjectUpdate
 from typing import List, Optional
 from fastapi import HTTPException
-from business_logic.team_access import workspace_owner_id, lock_owner
+from business_logic.team_access import workspace_owner_id, workspace_project_owner_ids, lock_owner
 import uuid
 
 
@@ -16,7 +16,7 @@ def _next_sequential_project_name(db: Session, *, user_id: str, prefix: str = "F
     like_prefix = f"{prefix}-%"
     rows = (
         db.query(Project.name)
-        .filter(Project.user_id == user_id, Project.name.like(like_prefix))
+        .filter(Project.user_id.in_(workspace_project_owner_ids(db, user_id)), Project.name.like(like_prefix))
         .all()
     )
 
@@ -72,13 +72,13 @@ def create_project(db: Session, project: ProjectCreate, user_id: str, *, commit:
 
 def get_projects_by_user(db: Session, user_id: str) -> List[Project]:
     """Get all projects for a user"""
-    return db.query(Project).filter(Project.user_id == workspace_owner_id(db, user_id)).all()
+    return db.query(Project).filter(Project.user_id.in_(workspace_project_owner_ids(db, user_id))).all()
 
 def get_project(db: Session, project_id: str, user_id: str) -> Optional[Project]:
     """Get a specific project by ID for a user"""
     return db.query(Project).filter(
         Project.id == project_id,
-        Project.user_id == workspace_owner_id(db, user_id)
+        Project.user_id.in_(workspace_project_owner_ids(db, user_id))
     ).first()
 
 
