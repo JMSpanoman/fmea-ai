@@ -54,6 +54,7 @@ export function UserAvatarButton() {
           role="menu"
           className="absolute right-0 mt-2 w-44 rounded-card border border-gray-200 bg-white py-1 shadow-elevated z-50"
         >
+          {user?.role === 'admin' && <Link role="menuitem" className="block px-4 py-2.5 text-sm hover:bg-gray-50" to="/admin" onClick={() => setOpen(false)}>Administration</Link>}
           <Link role="menuitem" className="block px-4 py-2.5 text-sm hover:bg-gray-50" to="/billing" onClick={() => setOpen(false)}>Plans and billing</Link>
           <Link role="menuitem" className="block px-4 py-2.5 text-sm hover:bg-gray-50" to="/team" onClick={() => setOpen(false)}>Manage team</Link>
           <button

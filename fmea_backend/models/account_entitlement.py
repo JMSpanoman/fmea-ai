@@ -5,6 +5,7 @@ from database import Base
 import uuid
 
 ENTITLEMENT_UNLIMITED = "unlimited"
+ENTITLEMENT_ADMIN = "admin"
 
 
 class AccountEntitlement(Base):
@@ -42,3 +43,14 @@ class IdentityMigration(Base):
     status = Column(String, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     rolled_back_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class AccountRoleAudit(Base):
+    __tablename__ = "account_role_audits"
+
+    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    actor_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
+    target_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
+    before_role = Column(String, nullable=False)
+    after_role = Column(String, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)

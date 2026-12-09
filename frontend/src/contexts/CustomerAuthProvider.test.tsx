@@ -32,7 +32,7 @@ vi.mock('../axios', () => ({
 
 function Label() {
   const { user } = useAuth();
-  return <div>{user?.entitlement?.unlimited ? user.entitlement.label : user?.plan}</div>;
+  return <div><span>{user?.entitlement?.unlimited ? user.entitlement.label : user?.plan}</span><span>{user?.role || 'user'}</span></div>;
 }
 
 describe('CustomerAuthProvider entitlement', () => {
@@ -48,6 +48,7 @@ describe('CustomerAuthProvider entitlement', () => {
         id: 'owner-row',
         email: 'john@fotonconsulting.com',
         plan: 'pro',
+        role: 'admin',
         entitlement: {
           unlimited: true,
           permanent: true,
@@ -58,6 +59,7 @@ describe('CustomerAuthProvider entitlement', () => {
     })));
     render(<CustomerAuthProvider><Label /></CustomerAuthProvider>);
     expect(await screen.findByText('Owner — Unlimited')).toBeVisible();
+    expect(screen.getByText('admin')).toBeVisible();
     expect(screen.queryByText('typed@example.com')).toBeNull();
   });
 

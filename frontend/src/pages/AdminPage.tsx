@@ -2,15 +2,18 @@ import { ensureValidToken } from '../axios';
 import React, { useEffect, useState } from 'react';
 import Footer from '../components/Footer';
 import { resolveApiBaseUrl } from '../config/apiBaseUrl';
+import { useAuth } from '../contexts/AuthContext';
 
 const API_URL = resolveApiBaseUrl();
 
 const AdminPage: React.FC = () => {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
   const [users, setUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [editRoles, setEditRoles] = useState<{ [userId: number]: string }>({});
-  const [saving, setSaving] = useState<{ [userId: number]: boolean }>({});
+  const [editRoles, setEditRoles] = useState<{ [userId: string]: string }>({});
+  const [saving, setSaving] = useState<{ [userId: string]: boolean }>({});
 
   const fetchUsers = async () => {
     setLoading(true);
@@ -30,17 +33,18 @@ const AdminPage: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchUsers();
-  }, []);
+    if (isAdmin) fetchUsers();
+  }, [isAdmin]);
 
-  const handleRoleChange = (userId: number, value: string) => {
+  const handleRoleChange = (userId: string, value: string) => {
     setEditRoles((prev) => ({ ...prev, [userId]: value }));
   };
 
-  const handleSaveRoles = async (userId: number) => {
+  const handleSaveRoles = async (userId: string) => {
     setSaving((prev) => ({ ...prev, [userId]: true }));
     try {
-      const roles = editRoles[userId].split(',').map((r) => r.trim()).filter(Boolean);
+      const value = editRoles[userId] ?? users.find((item) => item.id === userId)?.roles.join(',') ?? 'user';
+      const roles = value.split(',').map((r: string) => r.trim()).filter(Boolean);
       const res = await fetch(`${API_URL}/admin/users/${userId}/roles`, {
         method: 'PUT',
         headers: {
@@ -50,6 +54,11 @@ const AdminPage: React.FC = () => {
         body: JSON.stringify(roles),
       });
       if (!res.ok) throw new Error('Failed to update roles');
+      setEditRoles((previous) => {
+        const next = { ...previous };
+        delete next[userId];
+        return next;
+      });
       await fetchUsers();
     } catch (err: any) {
       setError(err.message);
@@ -57,6 +66,8 @@ const AdminPage: React.FC = () => {
       setSaving((prev) => ({ ...prev, [userId]: false }));
     }
   };
+
+  if (!isAdmin) return <div role="alert" className="p-6">Administrator access required.</div>;
 
   return (
     <div className="min-h-screen bg-gray-50 p-6">

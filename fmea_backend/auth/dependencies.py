@@ -9,9 +9,11 @@ from auth.entitlements import (
     attach_entitlement,
     evaluate_entitlement,
     identity_has_permanent_unlimited,
+    identity_has_admin,
     identity_from_token,
     is_verified_owner_identity,
     token_algorithm,
+    provision_owner_admin,
 )
 from business_logic.owner_identity_migration import apply_owner_identity_migration
 import os
@@ -151,4 +153,13 @@ def get_current_user(
                 pass
 
     attach_entitlement(user, evaluate_entitlement(db, user, identity))
+    provision_owner_admin(db, user, identity)
+    if identity_has_admin(db, identity):
+        user.role = "admin"
+    return user
+
+
+def require_admin(user: User = Depends(get_current_user)) -> User:
+    if getattr(user, "role", "user") != "admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Administrator access required")
     return user

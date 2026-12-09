@@ -12,7 +12,7 @@ from typing import Optional
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from models.account_entitlement import ENTITLEMENT_UNLIMITED, AccountEntitlement
+from models.account_entitlement import ENTITLEMENT_ADMIN, ENTITLEMENT_UNLIMITED, AccountEntitlement
 from models.user import PLAN_LITE, PLAN_PRO, User
 
 OWNER_VERIFIED_EMAIL = "john@fotonconsulting.com"
@@ -129,7 +129,7 @@ class EntitlementDecision:
         }
 
 
-def _grant_for_identity(db: Session, identity: VerifiedIdentity):
+def _grant_for_identity(db: Session, identity: VerifiedIdentity, kind: str = ENTITLEMENT_UNLIMITED):
     if identity.algorithm != "RS256" or not identity.issuer or not identity.subject:
         return None
     if identity.subject.startswith("dev:") or identity.issuer != trusted_issuer():
@@ -139,7 +139,7 @@ def _grant_for_identity(db: Session, identity: VerifiedIdentity):
         .filter(
             AccountEntitlement.issuer == identity.issuer,
             AccountEntitlement.subject == identity.subject,
-            AccountEntitlement.kind == ENTITLEMENT_UNLIMITED,
+            AccountEntitlement.kind == kind,
             AccountEntitlement.permanent.is_(True),
         )
         .first()
@@ -149,6 +149,26 @@ def _grant_for_identity(db: Session, identity: VerifiedIdentity):
 def identity_has_permanent_unlimited(db: Session, identity: VerifiedIdentity) -> bool:
     """Recognize an existing grant by verified issuer and subject, not mutable email."""
     return _grant_for_identity(db, identity) is not None
+
+
+def identity_has_admin(db: Session, identity: VerifiedIdentity) -> bool:
+    return _grant_for_identity(db, identity, ENTITLEMENT_ADMIN) is not None
+
+
+def provision_owner_admin(db: Session, user: User, identity: VerifiedIdentity) -> None:
+    """Give the established owner an independent, identity-bound admin grant."""
+    owner_grant = _grant_for_identity(db, identity)
+    if (owner_grant is None or owner_grant.provisioned_email != OWNER_VERIFIED_EMAIL
+            or user.auth0_id != identity.subject or identity_has_admin(db, identity)):
+        return
+    try:
+        db.add(AccountEntitlement(
+            issuer=identity.issuer, subject=identity.subject,
+            provisioned_email=OWNER_VERIFIED_EMAIL, kind=ENTITLEMENT_ADMIN, permanent=True,
+        ))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
 
 
 def maybe_provision_owner_grant(db: Session, identity: VerifiedIdentity) -> None:

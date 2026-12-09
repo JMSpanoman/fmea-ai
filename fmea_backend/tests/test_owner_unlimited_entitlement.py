@@ -242,7 +242,8 @@ def test_bound_owner_can_sign_in_after_email_change_when_signup_is_disabled(db, 
     assert authenticated.id == owner.id
     assert get_user_plan(authenticated) == "pro"
     assert authenticated.entitlement_decision.unlimited is True
-    assert db.query(AccountEntitlement).count() == 1
+    assert authenticated.role == "admin"
+    assert db.query(AccountEntitlement).count() == 2
 
 
 def test_owner_can_use_team_features_without_subscription_in_a_fresh_session(db):
@@ -259,3 +260,55 @@ def test_owner_can_use_team_features_without_subscription_in_a_fresh_session(db)
     member.is_verified = True
     assert teams.accept(db, member, token) == "unlimited-team-owner"
     assert member.team_owner_id == "unlimited-team-owner"
+
+
+def test_verified_owner_receives_persistent_admin_and_profile_role(db, monkeypatch):
+    import importlib.util
+    from pathlib import Path
+    from auth.entitlements import identity_has_admin
+    from models.account_entitlement import ENTITLEMENT_ADMIN
+
+    spec = importlib.util.spec_from_file_location("sr1_owner_auth_test_router", Path(__file__).parents[1] / "routers" / "auth.py")
+    auth_router = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(auth_router)
+
+    owner = add_user(db, id="admin-owner", auth0_id=SUBJECT, email=OWNER_VERIFIED_EMAIL, plan="lite")
+    authenticated = authenticate_identity(db, monkeypatch, owner_identity())
+    assert authenticated.role == "admin"
+    assert auth_router.get_current_user_profile(authenticated).role == "admin"
+    assert identity_has_admin(db, owner_identity()) is True
+    assert db.query(AccountEntitlement).filter_by(kind=ENTITLEMENT_ADMIN).count() == 1
+    db.expunge_all()
+    authenticated = authenticate_identity(db, monkeypatch, owner_identity(email="updated@example.com"))
+    assert authenticated.id == "admin-owner"
+    assert authenticated.role == "admin"
+    assert db.query(AccountEntitlement).filter_by(kind=ENTITLEMENT_ADMIN).count() == 1
+
+
+def test_admin_grant_does_not_follow_email_or_an_unlimited_customer(db, monkeypatch):
+    from auth.entitlements import identity_has_admin
+    from models.account_entitlement import ENTITLEMENT_UNLIMITED
+
+    subject = "auth0|unlimited-customer"
+    customer = add_user(db, auth0_id=subject, email=OWNER_VERIFIED_EMAIL, plan="lite")
+    db.add(AccountEntitlement(issuer=ISSUER, subject=subject, provisioned_email="customer@example.com",
+                              kind=ENTITLEMENT_UNLIMITED, permanent=True))
+    db.commit()
+    identity = owner_identity(subject=subject, email="customer@example.com")
+    authenticated = authenticate_identity(db, monkeypatch, identity)
+    assert authenticated.id == customer.id
+    assert authenticated.entitlement_decision.unlimited is True
+    assert authenticated.role == "user"
+    assert identity_has_admin(db, identity) is False
+
+
+@pytest.mark.parametrize("overrides", [
+    {"algorithm": "HS256"}, {"issuer": "https://untrusted.example/"},
+    {"subject": "dev:john@fotonconsulting.com"}, {"subject": "auth0|different"},
+])
+def test_admin_grant_rejects_other_tokens_and_subjects(db, monkeypatch, overrides):
+    from auth.entitlements import identity_has_admin
+
+    add_user(db, auth0_id=SUBJECT, email=OWNER_VERIFIED_EMAIL, plan="lite")
+    authenticate_identity(db, monkeypatch, owner_identity())
+    assert identity_has_admin(db, owner_identity(**overrides)) is False
