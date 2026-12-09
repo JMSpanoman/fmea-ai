@@ -18,6 +18,7 @@ export function UserAvatarButton() {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const initials = initialsFromUser(user?.email, user?.name || user?.username);
+  const ownerLabel = user?.entitlement?.unlimited ? (user.entitlement.label || 'Owner — Unlimited') : null;
 
   useEffect(() => {
     if (!open) return;
@@ -36,7 +37,8 @@ export function UserAvatarButton() {
   }, [open]);
 
   return (
-    <div className="relative" ref={rootRef}>
+    <div className="relative flex items-center gap-2" ref={rootRef}>
+      {ownerLabel ? <span className="hidden sm:inline text-sm font-medium text-navy whitespace-nowrap">{ownerLabel}</span> : null}
       <button
         type="button"
         className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-brand text-white text-sm font-semibold hover:bg-brand-hover"
@@ -52,6 +54,7 @@ export function UserAvatarButton() {
           role="menu"
           className="absolute right-0 mt-2 w-44 rounded-card border border-gray-200 bg-white py-1 shadow-elevated z-50"
         >
+          {user?.role === 'admin' && <Link role="menuitem" className="block px-4 py-2.5 text-sm hover:bg-gray-50" to="/admin" onClick={() => setOpen(false)}>Administration</Link>}
           <Link role="menuitem" className="block px-4 py-2.5 text-sm hover:bg-gray-50" to="/billing" onClick={() => setOpen(false)}>Plans and billing</Link>
           <Link role="menuitem" className="block px-4 py-2.5 text-sm hover:bg-gray-50" to="/team" onClick={() => setOpen(false)}>Manage team</Link>
           <button

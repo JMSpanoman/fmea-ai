@@ -33,7 +33,7 @@ if os.getenv("ENVIRONMENT", "").lower() not in ("production", "prod"):
 from database import get_db
 from models.project import Project
 from models.user import BillingEvent
-from routers import billing, team
+from routers import admin, billing, team
 from models.fmea import FMEARow
 # Legacy models (commented out for Phase 1)
 # from models.change_control import ChangeControl
@@ -149,6 +149,7 @@ async def lifespan(app: FastAPI):
     from models.postmarket_intelligence import PostmarketFmeaEvidenceLink, PostmarketProjectRun  # noqa: F401
     from models.risk_acceptability_criteria import RiskAcceptabilityCriteria, OrganizationRiskCriteriaConfig, ProjectRiskCriteriaOverride  # noqa: F401 - register tables
     from models.project_risk_criteria import ProjectRiskCriteria, RuleEvaluationAudit  # noqa: F401 - rule engine tables
+    from models.account_entitlement import AccountEntitlement, IdentityMigration  # noqa: F401
     Base.metadata.create_all(bind=engine)
     logger.info("Database tables initialized")
 
@@ -230,6 +231,7 @@ app = FastAPI(
 app.include_router(auth.router, prefix="/auth", tags=["Authentication"])
 app.include_router(billing.router, prefix="/billing", tags=["Billing"])
 app.include_router(team.router)
+app.include_router(admin.router)
 
 def require_customer_access(user=Depends(get_current_user)):
     if os.getenv("ENABLE_SELF_SERVICE_TRIALS", "false").lower() == "true":
